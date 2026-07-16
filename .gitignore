@@ -1,4 +1,7 @@
 node_modules
 .next
-.env*
+# Never commit local credentials. The only tracked environment file is the placeholder template below.
+.env
+.env.local
+.env.*
 !.env.example
