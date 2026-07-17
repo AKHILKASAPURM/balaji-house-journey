@@ -1,49 +1,211 @@
 'use client';
 
-import { ChangeEvent, useEffect, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
+import { QuestHud, QuestMap, questWorlds, Seal } from '../components/quest/WorldMap';
+import { QuestQuestion, StyleBoard } from '../components/quest/QuestQuestion';
 import { stages } from '../lib/questions';
 import { leadScore } from '../lib/score';
-import { Answers, Brief, Question } from '../lib/types';
+import { Answers, Brief, Question, Stage } from '../lib/types';
 
-const KEY='balaji-house-journey-draft-v1';
-const field = (a: Answers, id:string) => a[id];
-const labels = ['The Land of Foundations','The Courtyard of Living','The Gallery of Styles','The Treasury of Budget','The Path of Completion'];
+const LEGACY_DRAFT_KEY = 'balaji-house-journey-draft-v1';
+const DRAFT_KEY = 'balaji-house-journey-quest-v2';
 
-function summary(a:Answers) { return `A ${String(a.mood ?? 'thoughtful').toLowerCase()}, ${String(a.designLanguage ?? 'personal').toLowerCase()} vision for a ${String(a.projectType ?? 'home project').toLowerCase()}, shaped around ${Array.isArray(a.essentialSpaces) ? a.essentialSpaces.slice(0,2).join(' and ').toLowerCase() : 'the people who gather there'}.`; }
-export function Pack({brief, shared=false}:{brief:Brief; shared?:boolean}) {
- const a=brief.answers, score=leadScore(a), loc=String(a.location??'').split('|');
- const readiness=score.classification==='Hot'?'Ready to plan':score.classification==='Warm'?'Preparing your foundations':'Exploring possibilities';
- const focus=(a.accessibility as string[] || []).some(x=>x.includes('Elder'))?'elder-friendly circulation':(a.essentialSpaces as string[] || []).some(x=>x.includes('storage'))?'storage-led planning':'family-centred common areas';
- const concepts=['Exterior Vision','Heart of the Home','Signature Space'];
- return <main className="pack"><section className="pack-cover"><p className="eyebrow">Balaji Constructions presents</p><span className="seal">✦</span><h1>Your Home Vision</h1><p className="lede">{brief.name ?? 'A private vision'} · {loc[0] || 'Your city'}{loc[1] ? `, ${loc[1]}`:''}</p><p className="vision">{summary(a)}</p></section>
- <section className="concepts"><h2>Concepts to explore</h2><p className="muted">Your tailored visual direction begins here.</p>{a.uploadNotice&&<p className="error">{String(a.uploadNotice)}</p>}<div className="concept-grid">{concepts.map((x,i)=><article className={'concept c'+i} key={x}><div className="arch">✦</div><h3>{x}</h3><p>Your tailored concept images will be prepared after your consultation.</p><small>AI-generated visual inspiration only. Final design, feasibility, materials, Vastu review, permissions, and cost require professional consultation and site review.</small></article>)}</div></section>
- <section className="brief-grid"><article><p className="eyebrow">Lifestyle & space brief</p><h2>A home for {Array.isArray(a.household)?a.household.join(', ').toLowerCase():'your household'}</h2><p>{Array.isArray(a.dailyLife)?a.dailyLife.join(' · '):'A life thoughtfully planned.'}</p><p><b>Focus:</b> {focus}</p></article><article><p className="eyebrow">Style board</p><h2>{String(a.designLanguage ?? 'Your style')} · {String(a.mood ?? 'Your mood')}</h2><p>{String(a.colours ?? 'A considered colour direction')}</p><div className="chips">{(a.materials as string[] || []).map(x=><span key={x}>{x}</span>)}</div></article><article><p className="eyebrow">Budget & priority compass</p><h2>{String(a.scope ?? 'Your project')}</h2><p><b>{String(a.budget ?? 'Planning range')}</b> · {String(a.priority ?? 'Balance')}</p><p className="notice">Your selected range is a planning indicator. A detailed estimate follows scope confirmation and site review.</p></article><article><p className="eyebrow">Timeline & readiness</p><h2>{readiness}</h2><p>{String(a.timeline ?? 'A considered pace')} · {String(a.propertyStatus ?? 'Property to be confirmed')}</p><p>Next: our team can help turn this starting vision into a practical brief.</p></article></section>
- {!shared && <section className="pack-actions"><a className="button primary" href={process.env.NEXT_PUBLIC_BOOKING_URL || '#consultation'}>Book Your Design Consultation</a><a className="button ghost" href={`https://wa.me/${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || ''}`}>Request a Site Visit</a><ShareButton brief={brief}/></section>}
- </main>
-}
-function ShareButton({brief}:{brief:Brief}){const [message,setMessage]=useState(''),[shareUrl,setShareUrl]=useState('');async function create(){if(!brief.manageToken){setMessage('Sharing becomes available once the secure submission service is configured.');return;}if(!confirm('Your shared pack may include selected household, locality, budget-range, style, and project-preference information. It never includes contact details, raw answers, internal notes, score, or CRM data. Continue?'))return;const r=await fetch('/api/shares',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:brief.id,manageToken:brief.manageToken})});const data=await r.json();if(!r.ok){setMessage(data.error||'We could not create a link.');return;}setShareUrl(data.url);await navigator.clipboard?.writeText(data.url);setMessage('Private link copied. It expires automatically and can be revoked below.');navigator.share?.({title:'Our Home Vision',url:data.url});}async function revoke(){const token=shareUrl.split('/').pop();if(!token||!brief.manageToken)return;const r=await fetch('/api/shares',{method:'DELETE',headers:{'content-type':'application/json'},body:JSON.stringify({id:brief.id,manageToken:brief.manageToken,token})});setMessage(r.ok?'That Family Council link has been revoked.':'We could not revoke that link.');if(r.ok)setShareUrl('')}return <div><button className="button ghost" onClick={create}>Share with Your Family Council</button>{shareUrl&&<button className="text-button" onClick={revoke}>Revoke current link</button>}{message&&<p className="muted">{message}</p>}</div>}
+type QuestDraft = { version: 2; answers: Answers; screen: number; qi: number; awardKeys: string[]; rejectedStyles: string[] };
 
-function OptionQuestion({q,a,set}:{q:Question;a:Answers;set:(v:Answers)=>void}) {
- const value=field(a,q.id); const choose=(o:string)=>{if(q.type==='single')set({...a,[q.id]:o});else {const before=Array.isArray(value)?value.filter((x):x is string=>typeof x==='string'):[]; const next=before.includes(o)?before.filter(x=>x!==o):[...before,o]; if(!q.max || next.length<=q.max)set({...a,[q.id]:next});}};
- if(q.type==='text') return <textarea value={String(value??'')} onChange={e=>set({...a,[q.id]:e.target.value})} placeholder={q.helper} maxLength={500}/>;
- if(q.type==='location') {const parts=String(value??'||').split('|'); return <div className="location"><input aria-label="City" value={parts[0]??''} placeholder="City *" onChange={e=>set({...a,[q.id]:[e.target.value,parts[1],parts[2]].join('|')})}/><input aria-label="Area or locality" value={parts[1]??''} placeholder="Area / locality *" onChange={e=>set({...a,[q.id]:[parts[0],e.target.value,parts[2]].join('|')})}/><input aria-label="PIN code" value={parts[2]??''} placeholder="PIN code (optional)" inputMode="numeric" onChange={e=>set({...a,[q.id]:[parts[0],parts[1],e.target.value].join('|')})}/></div>}
- if(q.type==='upload') return <div><label className="upload"><input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(e:ChangeEvent<HTMLInputElement>)=>{const fs=Array.from(e.target.files??[]).slice(0,5);if(fs.some(f=>f.size>10*1024*1024)){alert('Each image must be under 10 MB.');return;}set({...a,[q.id]:fs});}}/><span>Choose up to 5 images</span></label>{Array.isArray(value)&&value.length>0&&<p className="muted">{value.length} image{value.length>1?'s':''} selected. Stored privately once you submit.</p>}<label className="consent mini"><input type="checkbox" checked={Boolean(a.imageConsent)} onChange={e=>set({...a,imageConsent:e.target.checked})}/> I agree that Balaji Constructions may use these images to tailor visual inspiration for my project.</label></div>;
- if(q.type==='priority') {const strings=(v:Answers[string])=>Array.isArray(v)?v.filter((x):x is string=>typeof x==='string'):[];const features=[...strings(a.essentialSpaces),...strings(a.features)];const p=(value as Record<string,string>)||{};return <div className="priority">{features.length===0?<p className="muted">Choose spaces or features earlier in the journey to prioritise them.</p>:features.map(x=><label key={x}>{x}<select value={p[x]||''} onChange={e=>set({...a,[q.id]:{...p,[x]:e.target.value}})}><option value="">Choose priority</option><option>Essential now</option><option>Important if possible</option><option>Future upgrade</option><option>Not required</option></select></label>)}</div>}
- return <div className="options">{q.options?.map(o=>{const active=q.type==='multi'?Array.isArray(value)&&value.some(x=>typeof x==='string'&&x===o):value===o; return <button type="button" key={o} className={active?'option active':'option'} aria-pressed={active} onClick={()=>choose(o)}>{q.type==='multi'&&<span className="check">{active?'✓':''}</span>}{o}</button>})}</div>;
+const stringChoices = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+const summary = (answers: Answers) => `A ${String(answers.mood ?? 'thoughtful').toLowerCase()}, ${String(answers.designLanguage ?? 'personal').toLowerCase()} vision for a ${String(answers.projectType ?? 'home project').toLowerCase()}, shaped around ${Array.isArray(answers.essentialSpaces) ? answers.essentialSpaces.slice(0, 2).join(' and ').toLowerCase() : 'the people who gather there'}.`;
+
+function isQuestionValid(question: Question | undefined, answers: Answers) {
+  if (!question) return true;
+  const value = answers[question.id];
+  if (!question.required) return !(question.type === 'upload' && Array.isArray(value) && value.length > 0 && !answers.imageConsent);
+  if (question.type === 'location') return String(value ?? '').split('|').slice(0, 2).every(Boolean);
+  if (question.type === 'priority') return Object.values((value as Record<string, string>) ?? {}).some((zone) => zone === 'Essential now' || zone === 'Important if possible');
+  return Array.isArray(value) ? value.length > 0 : Boolean(value);
 }
 
-export default function HouseJourney(){
- const [screen,setScreen]=useState(-1),[qi,setQi]=useState(0),[answers,setAnswers]=useState<Answers>({}),[error,setError]=useState(''),[submitted,setSubmitted]=useState<Brief|null>(null),[budgetBands,setBudgetBands]=useState<string[]>(['Under ₹25 lakh','₹25–50 lakh','₹50 lakh–₹1 crore','Above ₹1 crore','I need help understanding the budget']);
- useEffect(()=>{try{const saved=localStorage.getItem(KEY);if(saved){const p=JSON.parse(saved);setAnswers(p.answers||{});setScreen(p.screen??-1);setQi(p.qi??0)}}catch{}},[]);
- useEffect(()=>{fetch('/api/config').then(r=>r.ok?r.json():null).then(data=>{if(Array.isArray(data?.budgetBands))setBudgetBands(data.budgetBands)}).catch(()=>{})},[]);
- useEffect(()=>{if(screen>=0&&!submitted)localStorage.setItem(KEY,JSON.stringify({answers,screen,qi}))},[answers,screen,qi,submitted]);
- const baseQuestion=screen>=0&&screen<4?stages[screen].questions[qi]:undefined; const q=baseQuestion?.id==='budget'?{...baseQuestion,options:budgetBands}:baseQuestion;
- const valid=()=>{if(!q)return true;const v=answers[q.id];if(!q.required)return !((q.type==='upload')&&Array.isArray(v)&&v.length>0&&!answers.imageConsent);if(q.type==='location')return String(v??'').split('|').slice(0,2).every(Boolean);if(q.type==='priority')return Object.values((v as Record<string,string>)||{}).some(x=>x==='Essential now'||x==='Important if possible');return Array.isArray(v)?v.length>0:Boolean(v);};
- const next=()=>{if(!valid()){setError(q?.type==='upload'?'Please agree before we use your selected images.':'Please complete this question to continue.');return;}setError('');if(screen===3&&qi===stages[3].questions.length-1){setScreen(4);return;}if(qi<((stages[screen]||{questions:[]}).questions.length-1))setQi(qi+1);else{setScreen(screen+1);setQi(0)}};
- const back=()=>{setError('');if(qi>0)setQi(qi-1);else if(screen>0){setScreen(screen-1);setQi(stages[screen-1].questions.length-1)}else setScreen(-1)};
- const submit=async(e:React.FormEvent<HTMLFormElement>)=>{e.preventDefault();const f=new FormData(e.currentTarget);const name=String(f.get('name')||'').trim(),mobile=String(f.get('mobile')||'').trim(),email=String(f.get('email')||'').trim(),consent=f.get('consent')==='on';if(!name||!/^[0-9+() -]{8,20}$/.test(mobile)||!consent){setError('Please enter your name, a valid mobile number, and your contact consent.');return;}const scored=leadScore(answers,true);const brief:Brief={id:crypto.randomUUID(),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),completed:true,answers,name,mobile,email,consent,crmStage:'New',...scored};let uploadFailed=false;try{const payload={...brief,answers:{...answers,inspiration:[]}};const r=await fetch('/api/briefs',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});if(r.ok){const manageToken=String((await r.json()).manageToken);brief.manageToken=manageToken;for(const file of (answers.inspiration as File[]||[])){const upload=new FormData();upload.set('briefId',brief.id);upload.set('manageToken',manageToken);upload.set('file',file);const uploadResult=await fetch('/api/uploads',{method:'POST',body:upload});if(!uploadResult.ok)uploadFailed=true;}}else if(process.env.NEXT_PUBLIC_SUPABASE_URL){setError((await r.json()).error||'We could not save your journey.');return;}}catch{if(process.env.NEXT_PUBLIC_SUPABASE_URL){setError('Connection interrupted. Your answers are still saved on this device.');return;}}localStorage.setItem('balaji-house-journey-brief',JSON.stringify(brief));localStorage.removeItem(KEY);if(uploadFailed)brief.answers.uploadNotice='Some inspiration images could not be saved. Your completed brief and Vision Pack are safe.';setSubmitted(brief);};
- if(submitted)return <Pack brief={submitted}/>;
- if(screen===-1)return <main className="landing"><div className="ornament">✦</div><p className="eyebrow">Balaji Constructions</p><h1>Begin Your <em>House Journey</em></h1><p className="lede">In a few guided steps, shape a clearer starting vision for your home.</p><div className="welcome-card"><span>7–10 minutes</span><span>Private by design</span><span>Mobile friendly</span></div><p className="privacy">Your information is used only to help with your project. <a href={process.env.NEXT_PUBLIC_PRIVACY_URL||'/privacy'}>Read our privacy notice</a>.</p><button className="button primary" onClick={()=>setScreen(0)}>Begin the journey <span>→</span></button></main>;
- if(screen===4)return <main className="journey"><header><p className="eyebrow">The Path of Completion</p><h1>Claim your Home Vision Pack</h1><p className="lede">Your answers have shaped a private starting brief. Tell us where to send the next step.</p></header><form className="contact-card" onSubmit={submit}><label>Full name<input name="name" required autoComplete="name"/></label><label>Mobile number<input name="mobile" required inputMode="tel" autoComplete="tel"/></label><label>Email address <small>(optional)</small><input name="email" type="email" autoComplete="email"/></label><label className="consent"><input name="consent" type="checkbox" required/> I agree that Balaji Constructions may contact me about my home project. I have read the privacy notice.</label>{error&&<p className="error" role="alert">{error}</p>}<button className="button primary" type="submit">Reveal My Home Vision</button><button className="text-button" type="button" onClick={()=>setScreen(3)}>Back to my answers</button></form></main>;
- return <main className="journey"><nav aria-label="Journey progress"><span className="brand">✦ Balaji</span><span>{screen+1} of 5</span></nav><div className="route">{labels.map((x,i)=><span className={i<=screen?'reached':''} key={x}><b>{i+1}</b><i>{x.replace('The ','')}</i></span>)}</div><section className="question"><p className="eyebrow">{stages[screen].title}</p><p className="guide">“{stages[screen].guide}”</p><div className="meter"><span style={{width:`${((qi+1)/stages[screen].questions.length)*100}%`}}/></div><p className="question-count">Question {qi+1} of {stages[screen].questions.length}</p><h1>{q?.label}</h1>{q?.helper&&q.type!=='text'&&q.type!=='upload'&&<p className="muted">{q.helper}</p>}<OptionQuestion q={q!} a={answers} set={setAnswers}/>{error&&<p className="error" role="alert">{error}</p>}<div className="controls"><button className="button ghost" onClick={back}>Back</button><button className="button primary" onClick={next}>Continue <span>→</span></button></div></section></main>;
+function isWorldComplete(stage: Stage, answers: Answers) {
+  return stage.questions.filter((question) => question.required).every((question) => isQuestionValid(question, answers));
+}
+
+function firstIncompleteQuestion(stage: Stage, answers: Answers) {
+  const first = stage.questions.findIndex((question) => !isQuestionValid(question, answers));
+  return first === -1 ? Math.max(0, stage.questions.length - 1) : first;
+}
+
+function serialisableAnswers(answers: Answers) {
+  const next = { ...answers };
+  delete next.inspiration;
+  return next;
+}
+
+function pointsFor(awardKeys: string[]) {
+  return awardKeys.reduce((total, key) => total + (key.startsWith('question:') ? 5 : key.startsWith('explore:') ? 5 : key.startsWith('seal:') ? 10 : key === 'final' ? 25 : 0), 0);
+}
+
+function dialogueFor(world: number, questionId?: string) {
+  if (questionId === 'facing') return 'Stand at the threshold with me. Which way does the light greet your home?';
+  if (questionId === 'essentialSpaces') return 'Place only the rooms that truly earn a place in your daily life.';
+  if (questionId === 'mood' || questionId === 'designLanguage') return 'Keep what stirs recognition. Leave behind what does not feel like home.';
+  if (questionId === 'featurePriority') return 'A wise plan gives each wish its rightful moment.';
+  return [
+    'Every enduring home begins with a clear foundation.',
+    'A home is shaped by the lives it protects.',
+    'Stone, light, colour, and craft reveal the soul of a home.',
+    'We can balance ambition, time, and treasure with care.',
+  ][world] ?? 'Your blueprint is ready for its final seal.';
+}
+
+export function Pack({ brief, shared = false, questXp }: { brief: Brief; shared?: boolean; questXp?: number }) {
+  const answers = brief.answers;
+  const score = leadScore(answers);
+  const location = String(answers.location ?? '').split('|');
+  const readiness = score.classification === 'Hot' ? 'Ready to plan' : score.classification === 'Warm' ? 'Preparing your foundations' : 'Exploring possibilities';
+  const focus = stringChoices(answers.accessibility).some((item) => item.includes('Elder')) ? 'elder-friendly circulation' : stringChoices(answers.essentialSpaces).some((item) => item.includes('storage')) ? 'storage-led planning' : 'family-centred common areas';
+  const concepts = ['Exterior Vision', 'Heart of the Home', 'Signature Space'];
+  return <main className="pack royal-pack">
+    <section className="pack-cover blueprint-scroll">
+      <svg className="blueprint-frame" viewBox="0 0 900 520" aria-hidden="true"><path d="M74 88h752v342H74zM118 132h664v254H118zM450 88v342M74 260h752" /><circle cx="450" cy="260" r="96" /><path d="m450 164 19 76 77 20-77 20-19 76-19-76-77-20 77-20z" /></svg>
+      <p className="eyebrow">Balaji Constructions presents</p><Seal symbol="♛" label="Vision Architect badge" />
+      <p className="pack-reward">{shared ? 'A completed Home Vision blueprint' : `Vision Architect${questXp ? ` · ${questXp} Vision Points` : ''}`}</p>
+      <h1>Your Home Vision</h1><p className="lede">{brief.name ?? 'A private vision'} · {location[0] || 'Your city'}{location[1] ? `, ${location[1]}` : ''}</p><p className="vision">{summary(answers)}</p>
+    </section>
+    <section className="concepts"><div className="section-heading"><p className="eyebrow">The Royal Architect's scroll</p><h2>Concepts to explore</h2><p className="muted">A safe visual starting point for your consultation.</p></div>{answers.uploadNotice && <p className="error">{String(answers.uploadNotice)}</p>}<div className="concept-grid">{concepts.map((concept, index) => <article className={`concept c${index}`} key={concept}><div className="concept-arch" aria-hidden="true"><span>⌂</span></div><h3>{concept}</h3><p>Your tailored concept images will be prepared after your consultation.</p><small>Concept illustration placeholder only. Final design, feasibility, materials, Vastu review, permissions, and cost require professional consultation and site review.</small></article>)}</div></section>
+    <section className="brief-grid">
+      <article><p className="eyebrow">Lifestyle & space brief</p><h2>A home for {stringChoices(answers.household).length ? stringChoices(answers.household).join(', ').toLowerCase() : 'your household'}</h2><p>{stringChoices(answers.dailyLife).length ? stringChoices(answers.dailyLife).join(' · ') : 'A life thoughtfully planned.'}</p><p><b>Focus:</b> {focus}</p></article>
+      <article><p className="eyebrow">Style board</p><h2>{String(answers.designLanguage ?? 'Your style')} · {String(answers.mood ?? 'Your mood')}</h2><p>{String(answers.colours ?? 'A considered colour direction')}</p><div className="chips">{stringChoices(answers.materials).map((material) => <span key={material}>{material}</span>)}</div></article>
+      <article><p className="eyebrow">Budget & priority compass</p><h2>{String(answers.scope ?? 'Your project')}</h2><p><b>{String(answers.budget ?? 'Planning range')}</b> · {String(answers.priority ?? 'Balance')}</p><p className="notice">Your selected range is a planning indicator. A detailed estimate follows scope confirmation and site review.</p></article>
+      <article><p className="eyebrow">Timeline & readiness</p><h2>{readiness}</h2><p>{String(answers.timeline ?? 'A considered pace')} · {String(answers.propertyStatus ?? 'Property to be confirmed')}</p><p>Next: our team can help turn this starting vision into a practical brief.</p></article>
+    </section>
+    {!shared && <section className="pack-actions"><a className="button primary" href={process.env.NEXT_PUBLIC_BOOKING_URL || '#consultation'}>Book Your Design Consultation</a><a className="button ghost" href={`https://wa.me/${process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || ''}`}>Request a Site Visit</a><ShareButton brief={brief} /></section>}
+  </main>;
+}
+
+function ShareButton({ brief }: { brief: Brief }) {
+  const [message, setMessage] = useState('');
+  const [shareUrl, setShareUrl] = useState('');
+  const create = async () => {
+    if (!brief.manageToken) { setMessage('Sharing becomes available once the secure submission service is configured.'); return; }
+    if (!confirm('Your shared pack may include selected household, locality, budget-range, style, and project-preference information. It never includes contact details, raw answers, internal notes, score, or CRM data. Continue?')) return;
+    const response = await fetch('/api/shares', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: brief.id, manageToken: brief.manageToken }) });
+    const data = await response.json();
+    if (!response.ok) { setMessage(data.error || 'We could not create a link.'); return; }
+    setShareUrl(data.url); await navigator.clipboard?.writeText(data.url); setMessage('Private link copied. It expires automatically and can be revoked below.');
+    navigator.share?.({ title: 'Our Home Vision', url: data.url }).catch(() => undefined);
+  };
+  const revoke = async () => {
+    const token = shareUrl.split('/').pop();
+    if (!token || !brief.manageToken) return;
+    const response = await fetch('/api/shares', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: brief.id, manageToken: brief.manageToken, token }) });
+    setMessage(response.ok ? 'That Family Council link has been revoked.' : 'We could not revoke that link.');
+    if (response.ok) setShareUrl('');
+  };
+  return <div className="share-actions"><button className="button ghost" onClick={create}>Share with Your Family Council</button>{shareUrl && <button className="text-button" onClick={revoke}>Revoke current link</button>}{message && <p className="muted" role="status">{message}</p>}</div>;
+}
+
+export default function HouseJourney() {
+  const [screen, setScreen] = useState(-1);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Answers>({});
+  const [awardKeys, setAwardKeys] = useState<string[]>([]);
+  const [rejectedStyles, setRejectedStyles] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [resumeNote, setResumeNote] = useState('');
+  const [mapOpen, setMapOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [submitted, setSubmitted] = useState<Brief | null>(null);
+  const [budgetBands, setBudgetBands] = useState<string[]>(['Under ₹25 lakh', '₹25–50 lakh', '₹50 lakh–₹1 crore', 'Above ₹1 crore', 'I need help understanding the budget']);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(DRAFT_KEY);
+      const legacy = localStorage.getItem(LEGACY_DRAFT_KEY);
+      const parsed = JSON.parse(saved || legacy || 'null') as Partial<QuestDraft> | null;
+      if (parsed?.answers) {
+        const restored = { ...parsed.answers } as Answers;
+        if ('inspiration' in restored) { delete restored.inspiration; setResumeNote('Your quest has been restored. For privacy, please re-add any inspiration images before submitting.'); }
+        setAnswers(restored); setScreen(typeof parsed.screen === 'number' ? parsed.screen : 0); setQuestionIndex(typeof parsed.qi === 'number' ? parsed.qi : 0); setAwardKeys(Array.isArray(parsed.awardKeys) ? parsed.awardKeys : []); setRejectedStyles(Array.isArray(parsed.rejectedStyles) ? parsed.rejectedStyles : []);
+      }
+    } catch { /* A damaged local draft should not prevent a new quest. */ }
+    setReady(true);
+  }, []);
+
+  useEffect(() => { fetch('/api/config').then((response) => response.ok ? response.json() : null).then((data) => { if (Array.isArray(data?.budgetBands)) setBudgetBands(data.budgetBands); }).catch(() => undefined); }, []);
+
+  useEffect(() => {
+    if (!ready || screen < 0 || submitted) return;
+    const draft: QuestDraft = { version: 2, answers: serialisableAnswers(answers), screen, qi: questionIndex, awardKeys, rejectedStyles };
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    localStorage.removeItem(LEGACY_DRAFT_KEY);
+  }, [answers, awardKeys, questionIndex, ready, rejectedStyles, screen, submitted]);
+
+  const worldComplete = useMemo(() => stages.map((stage) => isWorldComplete(stage, answers)), [answers]);
+  const unlocked = [true, worldComplete[0], worldComplete[1], worldComplete[2], worldComplete[3]];
+  const completed = [...worldComplete, Boolean(submitted)];
+  const activeWorld = Math.max(0, Math.min(screen, 4));
+  const baseQuestion = screen >= 0 && screen < stages.length ? stages[screen].questions[questionIndex] : undefined;
+  const question = baseQuestion?.id === 'budget' ? { ...baseQuestion, options: budgetBands } : baseQuestion;
+  const xp = pointsFor(awardKeys);
+  const seals = awardKeys.filter((key) => key.startsWith('seal:')).length + (awardKeys.includes('final') ? 1 : 0);
+
+  const award = (key: string) => setAwardKeys((previous) => previous.includes(key) ? previous : [...previous, key]);
+  const toggleRejectedStyle = (option: string) => setRejectedStyles((previous) => previous.includes(option) ? previous.filter((item) => item !== option) : [...previous, option]);
+  const visitWorld = (world: number) => {
+    if (!unlocked[world]) { setError('That region remains locked until the previous seal is restored.'); return; }
+    setError(''); setMapOpen(false);
+    if (world === 4) { setScreen(4); return; }
+    setScreen(world); setQuestionIndex(firstIncompleteQuestion(stages[world], answers));
+  };
+  const back = () => {
+    setError('');
+    if (questionIndex > 0) { setQuestionIndex(questionIndex - 1); return; }
+    if (screen > 0) { const previousWorld = screen - 1; setScreen(previousWorld); setQuestionIndex(stages[previousWorld].questions.length - 1); return; }
+    setScreen(-1);
+  };
+  const next = () => {
+    if (!question) return;
+    if (!isQuestionValid(question, answers)) { setError(question.type === 'upload' ? 'Please agree before we use your selected images.' : 'Choose an answer before the Royal Architect continues.'); return; }
+    setError(''); if (question.required) award(`question:${screen}:${question.id}`);
+    if (questionIndex < stages[screen].questions.length - 1) { setQuestionIndex(questionIndex + 1); return; }
+    if (!isWorldComplete(stages[screen], answers)) { setError('A required part of this region still needs your direction.'); return; }
+    award(`seal:${screen}`);
+    if (screen === stages.length - 1) setScreen(4); else { const nextWorld = screen + 1; setScreen(nextWorld); setQuestionIndex(firstIncompleteQuestion(stages[nextWorld], answers)); }
+  };
+  const explore = () => { if (screen >= 0 && screen < 4) award(`explore:${screen}`); };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); const form = new FormData(event.currentTarget); const name = String(form.get('name') || '').trim(); const mobile = String(form.get('mobile') || '').trim(); const email = String(form.get('email') || '').trim(); const consent = form.get('consent') === 'on';
+    if (!name || !/^[0-9+() -]{8,20}$/.test(mobile) || !consent) { setError('Please enter your name, a valid mobile number, and your contact consent.'); return; }
+    const scored = leadScore(answers, true); const brief: Brief = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), completed: true, answers, name, mobile, email, consent, crmStage: 'New', ...scored };
+    let uploadFailed = false;
+    try {
+      const payload = { ...brief, answers: { ...answers, inspiration: [] } };
+      const response = await fetch('/api/briefs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) });
+      if (response.ok) {
+        const manageToken = String((await response.json()).manageToken); brief.manageToken = manageToken;
+        for (const file of (answers.inspiration as File[] || [])) { const upload = new FormData(); upload.set('briefId', brief.id); upload.set('manageToken', manageToken); upload.set('file', file); const uploadResult = await fetch('/api/uploads', { method: 'POST', body: upload }); if (!uploadResult.ok) uploadFailed = true; }
+      } else if (process.env.NEXT_PUBLIC_SUPABASE_URL) { setError((await response.json()).error || 'We could not save your journey.'); return; }
+    } catch { if (process.env.NEXT_PUBLIC_SUPABASE_URL) { setError('Connection interrupted. Your answers and quest progress are still saved on this device.'); return; } }
+    award('final'); localStorage.setItem('balaji-house-journey-brief', JSON.stringify(brief)); localStorage.removeItem(DRAFT_KEY); localStorage.removeItem(LEGACY_DRAFT_KEY); if (uploadFailed) brief.answers.uploadNotice = 'Some inspiration images could not be saved. Your completed brief and Vision Pack are safe.'; setSubmitted(brief);
+  };
+
+  if (submitted) return <Pack brief={submitted} questXp={pointsFor(awardKeys.includes('final') ? awardKeys : [...awardKeys, 'final'])} />;
+
+  if (screen === -1) return <main className="quest-gate"><div className="gate-copy"><p className="eyebrow">Balaji Constructions</p><h1>The House Journey: <em>Royal Architect’s Quest</em></h1><p className="lede">Step into an original architectural world and shape the first blueprint for your home, one meaningful decision at a time.</p><div className="welcome-card"><span>7–10 minutes</span><span>Private by design</span><span>Mobile-first quest</span></div><p className="privacy">Your information is used only to help with your project. <a href={process.env.NEXT_PUBLIC_PRIVACY_URL || '/privacy'}>Read our privacy notice</a>.</p><button className="button primary" onClick={() => { setScreen(0); setQuestionIndex(firstIncompleteQuestion(stages[0], answers)); }}>Enter the quest <span>→</span></button>{resumeNote && <p className="resume-note" role="status">{resumeNote}</p>}</div><div className="gate-map"><QuestMap activeWorld={0} unlocked={unlocked} completed={completed} onSelect={visitWorld} /></div></main>;
+
+  return <main className="quest-shell">
+    <QuestHud xp={xp} seals={seals} activeWorld={activeWorld} onMap={() => setMapOpen(true)} />
+    {mapOpen && <div className="map-sheet" role="dialog" aria-modal="true" aria-label="Quest map"><div className="map-sheet-panel"><button className="map-close" type="button" onClick={() => setMapOpen(false)} aria-label="Close map">×</button><QuestMap activeWorld={activeWorld} unlocked={unlocked} completed={completed} onSelect={visitWorld} /></div></div>}
+    {screen === 4 ? <section className="completion-chamber"><QuestMap compact activeWorld={4} unlocked={unlocked} completed={completed} onSelect={visitWorld} /><div className="completion-copy"><p className="eyebrow">Path of Completion</p><Seal symbol="♛" label="Final Vision Architect badge" /><h1>Claim your Home Vision Pack</h1><p className="guide">“Your blueprint has found its form. Tell us where the Royal Architect may send the next step.”</p></div><form className="contact-card royal-contact" onSubmit={submit}><label>Full name<input name="name" required autoComplete="name" /></label><label>Mobile number<input name="mobile" required inputMode="tel" autoComplete="tel" /></label><label>Email address <small>(optional)</small><input name="email" type="email" autoComplete="email" /></label><label className="consent"><input name="consent" type="checkbox" required /> I agree that Balaji Constructions may contact me about my home project. I have read the privacy notice.</label>{error && <p className="error" role="alert">{error}</p>}<button className="button primary" type="submit">Reveal My Home Vision <span>→</span></button><button className="text-button" type="button" onClick={() => visitWorld(3)}>Return to my blueprint</button></form></section> : <section className="quest-stage">
+      <div className="stage-route"><span className="world-count">World {screen + 1} of 4</span><span>{questWorlds[screen].short}</span><div><i style={{ width: `${((questionIndex + 1) / stages[screen].questions.length) * 100}%` }} /></div></div>
+      <article className="quest-card">
+        <div className="architect-dialogue"><span className="architect-mark" aria-hidden="true">♜</span><p><b>Royal Architect</b>{dialogueFor(screen, question?.id)}</p></div>
+        <p className="eyebrow">{stages[screen].title}</p><p className="question-count">Decision {questionIndex + 1} of {stages[screen].questions.length}</p><h1>{question?.label}</h1>{question?.helper && question.type !== 'text' && question.type !== 'upload' && <p className="muted">{question.helper}</p>}
+        {question && <QuestQuestion question={question} answers={answers} setAnswers={setAnswers} rejectedStyles={rejectedStyles} toggleRejectedStyle={toggleRejectedStyle} />}
+        {screen === 2 && <StyleBoard answers={answers} />}
+        <div className="explore-row"><button type="button" className="explore-button" onClick={explore} disabled={awardKeys.includes(`explore:${screen}`)}>{awardKeys.includes(`explore:${screen}`) ? 'Architect’s note studied' : 'Study the architect’s note +5 VP'}</button><span>Vision Points reward progress and discovery, never your choices.</span></div>
+        {error && <p className="error" role="alert">{error}</p>}<div className="controls"><button className="button ghost" onClick={back}>Back</button><button className="button primary" onClick={next}>{questionIndex === stages[screen].questions.length - 1 ? 'Restore this region' : 'Set this in stone'} <span>→</span></button></div>
+      </article>
+    </section>}
+    <div className="sr-only" aria-live="polite">{error || `${xp} Vision Points and ${seals} seals earned.`}</div>
+  </main>;
 }
