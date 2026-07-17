@@ -3,6 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { QuestHud, QuestMap, questWorlds, Seal } from '../components/quest/WorldMap';
 import { QuestQuestion, StyleBoard } from '../components/quest/QuestQuestion';
+import { ArchitectGuide, ArchitectLedger, ArchitectTip, architectAcknowledgement } from '../components/quest/ArchitectGuide';
 import { stages } from '../lib/questions';
 import { leadScore } from '../lib/score';
 import { Answers, Brief, Question, Stage } from '../lib/types';
@@ -10,7 +11,7 @@ import { Answers, Brief, Question, Stage } from '../lib/types';
 const LEGACY_DRAFT_KEY = 'balaji-house-journey-draft-v1';
 const DRAFT_KEY = 'balaji-house-journey-quest-v2';
 
-type QuestDraft = { version: 2; answers: Answers; screen: number; qi: number; awardKeys: string[]; rejectedStyles: string[] };
+type QuestDraft = { version: 2; answers: Answers; screen: number; qi: number; awardKeys: string[]; rejectedStyles: string[]; quietJourney?: boolean };
 
 const stringChoices = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 const summary = (answers: Answers) => `A ${String(answers.mood ?? 'thoughtful').toLowerCase()}, ${String(answers.designLanguage ?? 'personal').toLowerCase()} vision for a ${String(answers.projectType ?? 'home project').toLowerCase()}, shaped around ${Array.isArray(answers.essentialSpaces) ? answers.essentialSpaces.slice(0, 2).join(' and ').toLowerCase() : 'the people who gather there'}.`;
@@ -112,6 +113,12 @@ export default function HouseJourney() {
   const [error, setError] = useState('');
   const [resumeNote, setResumeNote] = useState('');
   const [mapOpen, setMapOpen] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
+  const [quietJourney, setQuietJourney] = useState(false);
+  const [worldSummary, setWorldSummary] = useState<number | null>(null);
+  const [reward, setReward] = useState('');
+  const [pendingBrief, setPendingBrief] = useState<Brief | null>(null);
   const [ready, setReady] = useState(false);
   const [submitted, setSubmitted] = useState<Brief | null>(null);
   const [budgetBands, setBudgetBands] = useState<string[]>(['Under ₹25 lakh', '₹25–50 lakh', '₹50 lakh–₹1 crore', 'Above ₹1 crore', 'I need help understanding the budget']);
@@ -124,7 +131,7 @@ export default function HouseJourney() {
       if (parsed?.answers) {
         const restored = { ...parsed.answers } as Answers;
         if ('inspiration' in restored) { delete restored.inspiration; setResumeNote('Your quest has been restored. For privacy, please re-add any inspiration images before submitting.'); }
-        setAnswers(restored); setScreen(typeof parsed.screen === 'number' ? parsed.screen : 0); setQuestionIndex(typeof parsed.qi === 'number' ? parsed.qi : 0); setAwardKeys(Array.isArray(parsed.awardKeys) ? parsed.awardKeys : []); setRejectedStyles(Array.isArray(parsed.rejectedStyles) ? parsed.rejectedStyles : []);
+        setAnswers(restored); setScreen(typeof parsed.screen === 'number' ? parsed.screen : 0); setQuestionIndex(typeof parsed.qi === 'number' ? parsed.qi : 0); setAwardKeys(Array.isArray(parsed.awardKeys) ? parsed.awardKeys : []); setRejectedStyles(Array.isArray(parsed.rejectedStyles) ? parsed.rejectedStyles : []); setQuietJourney(Boolean(parsed.quietJourney));
       }
     } catch { /* A damaged local draft should not prevent a new quest. */ }
     setReady(true);
@@ -134,10 +141,10 @@ export default function HouseJourney() {
 
   useEffect(() => {
     if (!ready || screen < 0 || submitted) return;
-    const draft: QuestDraft = { version: 2, answers: serialisableAnswers(answers), screen, qi: questionIndex, awardKeys, rejectedStyles };
+    const draft: QuestDraft = { version: 2, answers: serialisableAnswers(answers), screen, qi: questionIndex, awardKeys, rejectedStyles, quietJourney };
     localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     localStorage.removeItem(LEGACY_DRAFT_KEY);
-  }, [answers, awardKeys, questionIndex, ready, rejectedStyles, screen, submitted]);
+  }, [answers, awardKeys, questionIndex, quietJourney, ready, rejectedStyles, screen, submitted]);
 
   const worldComplete = useMemo(() => stages.map((stage) => isWorldComplete(stage, answers)), [answers]);
   const unlocked = [true, worldComplete[0], worldComplete[1], worldComplete[2], worldComplete[3]];
@@ -147,14 +154,28 @@ export default function HouseJourney() {
   const question = baseQuestion?.id === 'budget' ? { ...baseQuestion, options: budgetBands } : baseQuestion;
   const xp = pointsFor(awardKeys);
   const seals = awardKeys.filter((key) => key.startsWith('seal:')).length + (awardKeys.includes('final') ? 1 : 0);
+  const acknowledgement = architectAcknowledgement(question, answers);
 
-  const award = (key: string) => setAwardKeys((previous) => previous.includes(key) ? previous : [...previous, key]);
+  const award = (key: string) => {
+    if (awardKeys.includes(key)) return;
+    setAwardKeys((previous) => [...previous, key]);
+    setReward(key.startsWith('question:') ? '+5 Vision Points · Decision marked' : key.startsWith('explore:') ? '+5 Vision Points · Architect’s insight found' : key.startsWith('seal:') ? `${questWorlds[Number(key.split(':')[1])].seal} earned` : 'Vision Architect badge earned');
+  };
   const toggleRejectedStyle = (option: string) => setRejectedStyles((previous) => previous.includes(option) ? previous.filter((item) => item !== option) : [...previous, option]);
   const visitWorld = (world: number) => {
     if (!unlocked[world]) { setError('That region remains locked until the previous seal is restored.'); return; }
     setError(''); setMapOpen(false);
     if (world === 4) { setScreen(4); return; }
     setScreen(world); setQuestionIndex(firstIncompleteQuestion(stages[world], answers));
+  };
+  const editFromLedger = (world: number, index: number) => { setLedgerOpen(false); setWorldSummary(null); setError(''); setScreen(world); setQuestionIndex(index); };
+  const continueFromLedger = () => {
+    if (worldSummary === null) return;
+    const finishedWorld = worldSummary;
+    setWorldSummary(null);
+    if (finishedWorld === stages.length - 1) { setScreen(4); return; }
+    const nextWorld = finishedWorld + 1;
+    setScreen(nextWorld); setQuestionIndex(firstIncompleteQuestion(stages[nextWorld], answers));
   };
   const back = () => {
     setError('');
@@ -169,7 +190,7 @@ export default function HouseJourney() {
     if (questionIndex < stages[screen].questions.length - 1) { setQuestionIndex(questionIndex + 1); return; }
     if (!isWorldComplete(stages[screen], answers)) { setError('A required part of this region still needs your direction.'); return; }
     award(`seal:${screen}`);
-    if (screen === stages.length - 1) setScreen(4); else { const nextWorld = screen + 1; setScreen(nextWorld); setQuestionIndex(firstIncompleteQuestion(stages[nextWorld], answers)); }
+    setWorldSummary(screen);
   };
   const explore = () => { if (screen >= 0 && screen < 4) award(`explore:${screen}`); };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -185,20 +206,26 @@ export default function HouseJourney() {
         for (const file of (answers.inspiration as File[] || [])) { const upload = new FormData(); upload.set('briefId', brief.id); upload.set('manageToken', manageToken); upload.set('file', file); const uploadResult = await fetch('/api/uploads', { method: 'POST', body: upload }); if (!uploadResult.ok) uploadFailed = true; }
       } else if (process.env.NEXT_PUBLIC_SUPABASE_URL) { setError((await response.json()).error || 'We could not save your journey.'); return; }
     } catch { if (process.env.NEXT_PUBLIC_SUPABASE_URL) { setError('Connection interrupted. Your answers and quest progress are still saved on this device.'); return; } }
-    award('final'); localStorage.setItem('balaji-house-journey-brief', JSON.stringify(brief)); localStorage.removeItem(DRAFT_KEY); localStorage.removeItem(LEGACY_DRAFT_KEY); if (uploadFailed) brief.answers.uploadNotice = 'Some inspiration images could not be saved. Your completed brief and Vision Pack are safe.'; setSubmitted(brief);
+    award('final'); localStorage.setItem('balaji-house-journey-brief', JSON.stringify(brief)); localStorage.removeItem(DRAFT_KEY); localStorage.removeItem(LEGACY_DRAFT_KEY); if (uploadFailed) brief.answers.uploadNotice = 'Some inspiration images could not be saved. Your completed brief and Vision Pack are safe.'; setPendingBrief(brief);
   };
 
   if (submitted) return <Pack brief={submitted} questXp={pointsFor(awardKeys.includes('final') ? awardKeys : [...awardKeys, 'final'])} />;
 
-  if (screen === -1) return <main className="quest-gate"><div className="gate-copy"><p className="eyebrow">Balaji Constructions</p><h1>The House Journey: <em>Royal Architect’s Quest</em></h1><p className="lede">Step into an original architectural world and shape the first blueprint for your home, one meaningful decision at a time.</p><div className="welcome-card"><span>7–10 minutes</span><span>Private by design</span><span>Mobile-first quest</span></div><p className="privacy">Your information is used only to help with your project. <a href={process.env.NEXT_PUBLIC_PRIVACY_URL || '/privacy'}>Read our privacy notice</a>.</p><button className="button primary" onClick={() => { setScreen(0); setQuestionIndex(firstIncompleteQuestion(stages[0], answers)); }}>Enter the quest <span>→</span></button>{resumeNote && <p className="resume-note" role="status">{resumeNote}</p>}</div><div className="gate-map"><QuestMap activeWorld={0} unlocked={unlocked} completed={completed} onSelect={visitWorld} /></div></main>;
+  if (pendingBrief) return <main className="handoff-chamber"><div className="handoff-blueprint" aria-hidden="true"><span>✦</span></div><ArchitectGuide world={3} answers={answers} quiet={false} acknowledgement="You have marked your land, shaped your daily life, chosen your style, and protected your priorities. Your Home Vision is ready." onTip={() => undefined} onLedger={() => undefined} onQuiet={() => undefined} /><section><p className="eyebrow">Final blueprint</p><h1>The Royal Architect hands you your Home Vision.</h1><p>Your seals, decisions, and 200 Vision Points now become a private starting brief for your consultation.</p><button className="button primary" onClick={() => setSubmitted(pendingBrief)}>Unfurl My Home Vision <span>→</span></button></section></main>;
+
+  if (screen === -1) return <main className="quest-gate"><div className="gate-copy"><p className="eyebrow">Balaji Constructions</p><h1>The House Journey: <em>Royal Architect’s Quest</em></h1><p className="lede">Step into an original architectural world and shape the first blueprint for your home, one meaningful decision at a time.</p><div className="welcome-card"><span>7–10 minutes</span><span>Private by design</span><span>Mobile-first quest</span></div><p className="privacy">Your information is used only to help with your project. <a href={process.env.NEXT_PUBLIC_PRIVACY_URL || '/privacy'}>Read our privacy notice</a>.</p><button className="button primary" onClick={() => { setScreen(0); setQuestionIndex(firstIncompleteQuestion(stages[0], answers)); }}>Enter the quest <span>→</span></button>{resumeNote && <p className="resume-note" role="status">{resumeNote}</p>}</div><div className="gate-architect"><ArchitectGuide world={0} answers={answers} quiet={quietJourney} onTip={() => setTipOpen(true)} onLedger={() => setLedgerOpen(true)} onQuiet={() => setQuietJourney((value) => !value)} /></div><div className="gate-map"><QuestMap activeWorld={0} unlocked={unlocked} completed={completed} onSelect={visitWorld} /></div>{tipOpen && <ArchitectTip question={undefined} onClose={() => setTipOpen(false)} />}{ledgerOpen && <ArchitectLedger answers={answers} currentWorld={0} onEdit={editFromLedger} onClose={() => setLedgerOpen(false)} />}</main>;
 
   return <main className="quest-shell">
     <QuestHud xp={xp} seals={seals} activeWorld={activeWorld} onMap={() => setMapOpen(true)} />
     {mapOpen && <div className="map-sheet" role="dialog" aria-modal="true" aria-label="Quest map"><div className="map-sheet-panel"><button className="map-close" type="button" onClick={() => setMapOpen(false)} aria-label="Close map">×</button><QuestMap activeWorld={activeWorld} unlocked={unlocked} completed={completed} onSelect={visitWorld} /></div></div>}
+    {tipOpen && <ArchitectTip question={question} onClose={() => setTipOpen(false)} />}
+    {ledgerOpen && <ArchitectLedger answers={answers} currentWorld={activeWorld} onEdit={editFromLedger} onClose={() => setLedgerOpen(false)} />}
+    {worldSummary !== null && <section className="seal-reveal" role="dialog" aria-modal="true" aria-label={`${questWorlds[worldSummary].seal} earned`}><div className="seal-burst" aria-hidden="true">✦</div><Seal symbol={questWorlds[worldSummary].icon} label={`${questWorlds[worldSummary].seal} earned`} /><p className="eyebrow">Region restored</p><h1>{questWorlds[worldSummary].seal}</h1><p>The Royal Architect has entered your choices in the Ledger. Review them now or unlock the next region when you are ready.</p><div><button type="button" className="button ghost" onClick={() => setLedgerOpen(true)}>Open Architect’s Ledger</button><button type="button" className="button primary" onClick={continueFromLedger}>Unlock next region <span>→</span></button></div></section>}
+    {reward && <button className="reward-toast" type="button" onClick={() => setReward('')} aria-label="Dismiss reward">{reward}</button>}
     {screen === 4 ? <section className="completion-chamber"><QuestMap compact activeWorld={4} unlocked={unlocked} completed={completed} onSelect={visitWorld} /><div className="completion-copy"><p className="eyebrow">Path of Completion</p><Seal symbol="♛" label="Final Vision Architect badge" /><h1>Claim your Home Vision Pack</h1><p className="guide">“Your blueprint has found its form. Tell us where the Royal Architect may send the next step.”</p></div><form className="contact-card royal-contact" onSubmit={submit}><label>Full name<input name="name" required autoComplete="name" /></label><label>Mobile number<input name="mobile" required inputMode="tel" autoComplete="tel" /></label><label>Email address <small>(optional)</small><input name="email" type="email" autoComplete="email" /></label><label className="consent"><input name="consent" type="checkbox" required /> I agree that Balaji Constructions may contact me about my home project. I have read the privacy notice.</label>{error && <p className="error" role="alert">{error}</p>}<button className="button primary" type="submit">Reveal My Home Vision <span>→</span></button><button className="text-button" type="button" onClick={() => visitWorld(3)}>Return to my blueprint</button></form></section> : <section className="quest-stage">
       <div className="stage-route"><span className="world-count">World {screen + 1} of 4</span><span>{questWorlds[screen].short}</span><div><i style={{ width: `${((questionIndex + 1) / stages[screen].questions.length) * 100}%` }} /></div></div>
       <article className="quest-card">
-        <div className="architect-dialogue"><span className="architect-mark" aria-hidden="true">♜</span><p><b>Royal Architect</b>{dialogueFor(screen, question?.id)}</p></div>
+        <ArchitectGuide world={screen} question={question} answers={answers} acknowledgement={acknowledgement} quiet={quietJourney} onTip={() => setTipOpen(true)} onLedger={() => setLedgerOpen(true)} onQuiet={() => setQuietJourney((value) => !value)} />
         <p className="eyebrow">{stages[screen].title}</p><p className="question-count">Decision {questionIndex + 1} of {stages[screen].questions.length}</p><h1>{question?.label}</h1>{question?.helper && question.type !== 'text' && question.type !== 'upload' && <p className="muted">{question.helper}</p>}
         {question && <QuestQuestion question={question} answers={answers} setAnswers={setAnswers} rejectedStyles={rejectedStyles} toggleRejectedStyle={toggleRejectedStyle} />}
         {screen === 2 && <StyleBoard answers={answers} />}
