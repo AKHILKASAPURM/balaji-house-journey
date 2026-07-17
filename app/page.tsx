@@ -227,7 +227,7 @@ export default function HouseJourney() {
       <article className="quest-card">
         <ArchitectGuide world={screen} question={question} answers={answers} acknowledgement={acknowledgement} quiet={quietJourney} onTip={() => setTipOpen(true)} onLedger={() => setLedgerOpen(true)} onQuiet={() => setQuietJourney((value) => !value)} />
         <p className="eyebrow">{stages[screen].title}</p><p className="question-count">Decision {questionIndex + 1} of {stages[screen].questions.length}</p><h1>{question?.label}</h1>{question?.helper && question.type !== 'text' && question.type !== 'upload' && <p className="muted">{question.helper}</p>}
-        {question && <QuestQuestion question={question} answers={answers} setAnswers={setAnswers} rejectedStyles={rejectedStyles} toggleRejectedStyle={toggleRejectedStyle} />}
+        {question && <QuestQuestion question={question} answers={answers} setAnswers={setAnswers} rejectedStyles={rejectedStyles} toggleRejectedStyle={toggleRejectedStyle} world={screen} />}
         {screen === 2 && <StyleBoard answers={answers} />}
         <div className="explore-row"><button type="button" className="explore-button" onClick={explore} disabled={awardKeys.includes(`explore:${screen}`)}>{awardKeys.includes(`explore:${screen}`) ? 'Architect’s note studied' : 'Study the architect’s note +5 VP'}</button><span>Vision Points reward progress and discovery, never your choices.</span></div>
         {error && <p className="error" role="alert">{error}</p>}<div className="controls"><button className="button ghost" onClick={back}>Back</button><button className="button primary" onClick={next}>{questionIndex === stages[screen].questions.length - 1 ? 'Restore this region' : 'Set this in stone'} <span>→</span></button></div>
